@@ -1,0 +1,67 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: #16161e;
+  color: #c0c0d0;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1a1a2e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3a3a6a;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #6366f1;
+}
+
+/* Ant Design 暗色覆盖 */
+.ant-input::placeholder {
+  color: #5a5a8a !important;
+}
+
+.ant-card {
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
+}
+
+.ant-tag {
+  transition: all 0.2s ease;
+}
+
+.ant-tag:hover {
+  border-color: #6366f1 !important;
+  color: #6366f1 !important;
+}
+
+.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding-left: 24px;
+}
+
+.ant-table {
+  background: transparent !important;
+}
+
+.ant-table-thead > tr > th {
+  background: #1e1e3a !important;
+  color: #a0a0d0 !important;
+  border-bottom: 1px solid #2a2a4a !important;
+}
+
+.ant-table-tbody > tr > td {
+  border-bottom: 1px solid #1e1e3a !important;
+  color: #c0c0d0 !important;
+}
