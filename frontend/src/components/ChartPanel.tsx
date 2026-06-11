@@ -1,7 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useCallback, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
-import { Card, Statistic, Table, Empty } from 'antd';
-import { ArrowUpOutlined, ArrowDownOutlined, ExpandOutlined } from '@ant-design/icons';
+import { Card, Statistic, Table, Empty, Button, Space, message } from 'antd';
+import {
+  ArrowUpOutlined, ArrowDownOutlined, ExpandOutlined,
+  DownloadOutlined, FileImageOutlined, FileExcelOutlined,
+} from '@ant-design/icons';
+import { toPng } from 'html-to-image';
+import * as XLSX from 'xlsx';
 import type { QueryResponse } from '../api/queryApi';
 
 interface Props {
@@ -19,6 +24,76 @@ const DARK_THEME = {
 
 const ChartPanel: React.FC<Props> = ({ result, compact, onExpand }) => {
   const { data, chartType, chartDimensions, chartMeasures, chartTitle } = result;
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
+
+  // ─── 导出 PNG ──────────────────────────────────────────────────────────────
+  const exportPNG = useCallback(async () => {
+    const el = chartContainerRef.current;
+    if (!el) return;
+    setExporting('png');
+    try {
+      const dataUrl = await toPng(el, {
+        backgroundColor: '#16161e',
+        pixelRatio: 2,
+        cacheBust: true,
+      });
+      const link = document.createElement('a');
+      link.download = `${chartTitle || '图表'}_${Date.now()}.png`;
+      link.href = dataUrl;
+      link.click();
+      message.success('PNG 导出成功');
+    } catch (err) {
+      console.error('PNG 导出失败:', err);
+      message.error('PNG 导出失败');
+    } finally {
+      setExporting(null);
+    }
+  }, [chartTitle]);
+
+  // ─── 导出 Excel ────────────────────────────────────────────────────────────
+  const exportExcel = useCallback(() => {
+    if (!data || data.length === 0) return message.warning('无数据可导出');
+    setExporting('xlsx');
+    try {
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '数据');
+      XLSX.writeFile(wb, `${chartTitle || '数据导出'}_${Date.now()}.xlsx`);
+      message.success(`Excel 导出成功，共 ${data.length} 条`);
+    } catch (err) {
+      console.error('Excel 导出失败:', err);
+      message.error('Excel 导出失败');
+    } finally {
+      setExporting(null);
+    }
+  }, [data, chartTitle]);
+
+  // 导出按钮
+  const exportButtons = (
+    <Space size={4}>
+      <Button
+        size="small"
+        icon={<FileImageOutlined />}
+        onClick={exportPNG}
+        loading={exporting === 'png'}
+        style={{ color: '#888', borderColor: '#3a3a5a' }}
+        title="导出为 PNG 图片"
+      >
+        PNG
+      </Button>
+      <Button
+        size="small"
+        icon={<FileExcelOutlined />}
+        onClick={exportExcel}
+        loading={exporting === 'xlsx'}
+        style={{ color: '#888', borderColor: '#3a3a5a' }}
+        title="导出为 Excel 表格"
+      >
+        Excel
+      </Button>
+    </Space>
+  );
 
   // 格式化数值
   const formatValue = (v: any) => {
@@ -239,29 +314,34 @@ const ChartPanel: React.FC<Props> = ({ result, compact, onExpand }) => {
     );
   }
 
-  // 完整模式
-  return (
-    <Card
-      title={<span style={{ color: '#c0c0d0' }}>{chartTitle || '数据分析结果'}</span>}
-      extra={
-        <span style={{ color: '#666', fontSize: 12 }}>
-          共 {result.rowCount} 条数据 · 耗时 {result.took}ms
-        </span>
-      }
-      style={{
-        background: '#1a1a2e',
-        border: '1px solid #2a2a4a',
-        borderRadius: 12,
-      }}
-      bodyStyle={{ padding: '16px 16px 8px' }}
-      headStyle={{ borderBottom: '1px solid #2a2a4a', color: '#c0c0d0' }}
-    >
-      <ReactECharts
-        option={option}
-        style={{ height: 400 }}
-        opts={{ renderer: 'svg' }}
-        notMerge
-      />
+    // 完整模式
+    return (
+      <Card
+        title={<span style={{ color: '#c0c0d0' }}>{chartTitle || '数据分析结果'}</span>}
+        extra={
+          <Space size={4}>
+            {exportButtons}
+            <span style={{ color: '#666', fontSize: 12 }}>
+              共 {result.rowCount} 条数据 · 耗时 {result.took}ms
+            </span>
+          </Space>
+        }
+        style={{
+          background: '#1a1a2e',
+          border: '1px solid #2a2a4a',
+          borderRadius: 12,
+        }}
+        bodyStyle={{ padding: '16px 16px 8px' }}
+        headStyle={{ borderBottom: '1px solid #2a2a4a', color: '#c0c0d0' }}
+      >
+        <div ref={chartContainerRef}>
+          <ReactECharts
+            option={option}
+            style={{ height: 400 }}
+            opts={{ renderer: 'svg' }}
+            notMerge
+          />
+        </div>
 
       {/* 数据表格 */}
       {data && data.length <= 50 && (

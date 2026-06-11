@@ -18,8 +18,9 @@ import QueryInput from './components/QueryInput';
 import ChartPanel from './components/ChartPanel';
 import SchemaPanel from './components/SchemaPanel';
 import HistoryPanel from './components/HistoryPanel';
-import { streamQuery, saveHistory } from './api/queryApi';
-import type { QueryResponse, ProgressStep, HistoryRecord, IntentData } from './api/queryApi';
+import DataSourcePanel from './components/DataSourcePanel';
+import { streamQuery, saveHistory, getActiveDatasource, getSchema } from './api/queryApi';
+import type { QueryResponse, ProgressStep, HistoryRecord, IntentData, Datasource, SchemaInfo } from './api/queryApi';
 
 const { Header, Content } = Layout;
 const { Title } = Typography;
@@ -62,6 +63,28 @@ const App: React.FC = () => {
   const [intent, setIntent] = useState<IntentData | null>(null);
   const [chartModalOpen, setChartModalOpen] = useState(false);
   const cancelRef = useRef<(() => void) | null>(null);
+
+  // 当前数据源和 Schema（数据源切换后同步更新）
+  const [currentDatasource, setCurrentDatasource] = useState<Datasource | null>(null);
+  const [currentSchema, setCurrentSchema] = useState<SchemaInfo | null>(null);
+  const [dsVersion, setDsVersion] = useState(0); // 用于触发子组件重新加载
+
+  // 加载当前数据源和 Schema
+  const refreshDatasource = useCallback(async () => {
+    try {
+      const [ds, schema] = await Promise.all([getActiveDatasource(), getSchema()]);
+      setCurrentDatasource(ds);
+      setCurrentSchema(schema);
+      setDsVersion(v => v + 1);
+    } catch (err) {
+      console.error('刷新数据源失败:', err);
+    }
+  }, []);
+
+  // 页面首次加载时获取
+  useEffect(() => {
+    refreshDatasource();
+  }, [refreshDatasource]);
 
   // SQL 打字机
   const [sqlTrigger, setSqlTrigger] = useState(false);
@@ -342,6 +365,7 @@ const App: React.FC = () => {
             <Title level={4} style={{ color: '#fff', margin: 0 }}>AI BI 智能看板</Title>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <DataSourcePanel onSchemaChange={refreshDatasource} />
             <HistoryPanel onRestore={handleRestore} />
             <span style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>
               NL2SQL · 自然语言数据分析
@@ -352,7 +376,13 @@ const App: React.FC = () => {
         <Layout style={{ background: 'transparent' }}>
           <Content style={{ padding: 24, maxWidth: 860, margin: '0 auto', width: '100%' }}>
             {/* 查询输入区 */}
-            <QueryInput onSubmit={handleQuery} loading={loading} />
+            <QueryInput
+              onSubmit={handleQuery}
+              loading={loading}
+              datasource={currentDatasource}
+              schema={currentSchema}
+              dsVersion={dsVersion}
+            />
 
             {/* ─── 垂直时间轴 ─── */}
             {hasStarted && (
@@ -429,7 +459,7 @@ const App: React.FC = () => {
           </Content>
         </Layout>
 
-        <SchemaPanel />
+        <SchemaPanel datasource={currentDatasource} schema={currentSchema} dsVersion={dsVersion} />
 
         {/* ─── 图表全屏 Modal ─── */}
         <Modal

@@ -178,8 +178,8 @@ router.post('/', async (req, res) => {
       });
     }
 
-    // 数据库执行错误
-    if (err.code === 'SQLITE_ERROR') {
+    // 数据库执行错误（处理多种数据库类型）
+    if (err.code === 'SQLITE_ERROR' || err.code === 'ER_PARSE_ERROR' || err.code === '42601') {
       return res.status(400).json({
         success: false,
         error: `SQL 执行错误: ${err.message}`,
@@ -338,9 +338,9 @@ router.get('/stream', async (req, res) => {
 /**
  * GET /api/query/schema
  */
-router.get('/schema', (req, res) => {
+router.get('/schema', async (req, res) => {
   const { getSchemaSummary } = require('../services/nl2sql');
-  const schema = getSchemaSummary();
+  const schema = await getSchemaSummary();
   res.json({ success: true, schema });
 });
 

@@ -10,11 +10,9 @@
  */
 
 const OpenAI = require('openai');
-const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 const { Parser } = require('node-sql-parser');
-
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, '../database/bi_dashboard.db');
+const connectionManager = require('../db/connectionManager');
 
 // ─── OpenAI 懒加载 ─────────────────────────────────────────────────────────────
 let _openai = null;
@@ -31,47 +29,69 @@ function getOpenAI() {
   return _openai;
 }
 
-// ─── Schema 定义 ──────────────────────────────────────────────────────────────
-const DB_SCHEMA = `
-数据库是 SQLite，包含以下表：
+// ─── 获取当前数据源类型 ────────────────────────────────────────────────────────
+function getDBType() {
+  const ds = connectionManager.getActiveDatasource();
+  return ds ? ds.type : 'sqlite';
+}
 
-1. users (用户表)
-   - id: INTEGER, 用户ID
-   - name: TEXT, 姓名
-   - email: TEXT, 邮箱
-   - city: TEXT, 城市 (北京/上海/广州/深圳/杭州/成都/武汉/南京/西安/重庆/天津/石家庄/太原/呼和浩特/合肥/济南/苏州/福州/厦门/南宁/昆明/贵阳/长沙/郑州/沈阳/大连/哈尔滨/长春/西安/兰州/乌鲁木齐/银川)
-   - age: INTEGER, 年龄
-   - gender: TEXT, 性别 (男/女)
-   - created_at: DATETIME, 创建时间
+// ─── 获取当前数据源的 Schema 定义 ─────────────────────────────────────────────
+async function getDBSchema() {
+  const ds = connectionManager.getActiveDatasource();
+  if (!ds) return '数据库 Schema 未配置';
 
-2. products (产品表)
-   - id: INTEGER, 产品ID
-   - name: TEXT, 产品名称
-   - category: TEXT, 品类 (电子产品/服装鞋帽/家居用品/食品饮料/美妆护肤/运动户外/图书文具/母婴用品/汽车用品/宠物用品)
-   - price: REAL, 售价(元)
-   - cost: REAL, 成本(元)
-   - stock: INTEGER, 库存
-   - supplier: TEXT, 供应商
-   - created_at: DATETIME, 创建时间
-
-3. orders (订单表)
-   - id: INTEGER, 订单ID
-   - user_id: INTEGER, 用户ID → users.id
-   - product_id: INTEGER, 产品ID → products.id
-   - amount: REAL, 订单金额(元)
-   - quantity: INTEGER, 数量
-   - region: TEXT, 区域 (华东/华南/华北/西南/华中/东北/西北)
-   - channel: TEXT, 渠道 (线上商城/线下门店/微信小程序/天猫旗舰店/京东旗舰店/抖音直播/拼多多)
-   - status: TEXT, 状态 (已完成/已取消/退款中/待发货)
-   - created_at: DATETIME, 创建时间
-`;
+  try {
+    const schemaInfo = await connectionManager.getSchema(ds);
+    let schemaText = `数据库类型是 ${ds.type}，包含以下表：\n\n`;
+    
+    for (const table of schemaInfo.tables) {
+      schemaText += `${table.name} (${table.description || '表'})\n`;
+      for (const col of table.columns) {
+        schemaText += `   - ${col.name}: ${col.type}${col.description ? ', ' + col.description : ''}\n`;
+      }
+      schemaText += '\n';
+    }
+    
+    return schemaText.trim();
+  } catch (err) {
+    console.error('[NL2SQL] 获取 Schema 失败:', err.message);
+    return '数据库 Schema 获取失败';
+  }
+}
 
 // ─── Prompt 构建 ──────────────────────────────────────────────────────────────
-function buildSystemPrompt() {
-  return `你是一个 SQLite SQL 生成专家。根据用户的自然语言问题，生成正确的 SQL 查询语句。
+async function buildSystemPrompt() {
+  const dbType = getDBType();
+  const dbSchema = await getDBSchema();
+  
+  // 根据数据库类型生成不同的日期函数说明
+  let dateFunctionTips = '';
+  if (dbType === 'sqlite') {
+    dateFunctionTips = `7. 时间过滤写法（SQLite）：
+   - 本月：created_at >= date('now','start of month')
+   - 上月：strftime('%Y-%m',created_at)=strftime('%Y-%m',date('now','start of month','-1 month'))
+   - 最近30天：created_at >= date('now','-30 days')
+   - 去年：strftime('%Y',created_at)=strftime('%Y',date('now','-1 year'))`;
+  } else if (dbType === 'mysql') {
+    dateFunctionTips = `7. 时间过滤写法（MySQL）：
+   - 本月：created_at >= DATE_FORMAT(NOW(),'%Y-%m-01')
+   - 上月：created_at >= DATE_SUB(DATE_FORMAT(NOW(),'%Y-%m-01'), INTERVAL 1 MONTH) AND created_at < DATE_FORMAT(NOW(),'%Y-%m-01')
+   - 最近30天：created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+   - 去年：YEAR(created_at) = YEAR(DATE_SUB(NOW(), INTERVAL 1 YEAR))`;
+  } else if (dbType === 'postgresql') {
+    dateFunctionTips = `7. 时间过滤写法（PostgreSQL）：
+   - 本月：created_at >= DATE_TRUNC('month', CURRENT_DATE)
+   - 上月：created_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '1 month') AND created_at < DATE_TRUNC('month', CURRENT_DATE)
+   - 最近30天：created_at >= CURRENT_DATE - INTERVAL '30 days'
+   - 去年：EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE - INTERVAL '1 year')`;
+  } else if (dbType === 'csv') {
+    dateFunctionTips = `7. 注意：CSV 数据源不支持复杂的时间函数，请直接用字符串比较（如 created_at >= '2024-01-01'）`;
+  }
+  
+  return `你是一个 ${dbType.toUpperCase()} SQL 生成专家。根据用户的自然语言问题，生成正确的 SQL 查询语句。
 
 ## 数据库 Schema
-${DB_SCHEMA}
+${dbSchema}
 
 ## 核心规则（必须遵守）
 1. 只输出 SQL 语句本身，不要任何解释、注释、markdown 代码块、前缀文字
@@ -80,44 +100,35 @@ ${DB_SCHEMA}
 4. 涉及"销售额"用 SUM(amount)，"销量"用 SUM(quantity)，"订单数"用 COUNT(*)
 5. 排序默认用 ORDER BY 数值列 DESC
 6. JOIN 用 LEFT JOIN：orders.user_id=users.id，orders.product_id=products.id
-7. 时间过滤写法：
-   - 本月：created_at >= date('now','start of month')
-   - 上月：strftime('%Y-%m',created_at)=strftime('%Y-%m',date('now','start of month','-1 month'))
-   - 最近30天：created_at >= date('now','-30 days')
-   - 去年：strftime('%Y',created_at)=strftime('%Y',date('now','-1 year'))
+${dateFunctionTips}
 8. 金额单位是元，SQL 中只用原始 amount，不要做单位换算
+9. 表名和字段名不要加引号（除非包含特殊字符）
 
 ## Few-Shot 示例
 【问】各地区销售额排行
 【SQL】SELECT region, SUM(amount) AS total_sales FROM orders GROUP BY region ORDER BY total_sales DESC
 
 【问】上个月销量最好的5个产品
-【SQL】SELECT p.name, SUM(o.quantity) AS total_qty FROM orders o LEFT JOIN products p ON o.product_id=p.id WHERE strftime('%Y-%m',o.created_at)=strftime('%Y-%m',date('now','start of month','-1 month')) GROUP BY o.product_id ORDER BY total_qty DESC LIMIT 5
+【SQL】SELECT p.name, SUM(o.quantity) AS total_qty FROM orders o LEFT JOIN products p ON o.product_id=p.id WHERE o.created_at >= DATE_SUB(DATE_FORMAT(NOW(),'%Y-%m-01'), INTERVAL 1 MONTH) GROUP BY o.product_id ORDER BY total_qty DESC LIMIT 5
 
 【问】最近30天每天的收入趋势
-【SQL】SELECT date(created_at) AS day, SUM(amount) AS daily_sales FROM orders WHERE created_at>=date('now','-30 days') GROUP BY day ORDER BY day
-
-【问】各品类销售额占比
-【SQL】SELECT p.category, SUM(o.amount) AS total_sales FROM orders o LEFT JOIN products p ON o.product_id=p.id GROUP BY p.category ORDER BY total_sales DESC
-
-【问】各渠道订单量和平均客单价
-【SQL】SELECT channel, COUNT(*) AS order_count, ROUND(AVG(amount),2) AS avg_amount FROM orders GROUP BY channel ORDER BY order_count DESC
-
-【问】今年每个月的GMV趋势
-【SQL】SELECT strftime('%Y-%m',created_at) AS month, SUM(amount) AS monthly_sales FROM orders WHERE strftime('%Y',created_at)=strftime('%Y','now') GROUP BY month ORDER BY month
+【SQL】SELECT DATE(created_at) AS day, SUM(amount) AS daily_sales FROM orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) GROUP BY day ORDER BY day
 
 现在，请根据用户的问题生成 SQL（只输出SQL，不要任何其他内容）：`;
 }
 
-function buildRepairPrompt(originalQuestion, badSQL, errorMsg) {
+async function buildRepairPrompt(originalQuestion, badSQL, errorMsg) {
+  const dbSchema = await getDBSchema();
+  const dbType = getDBType();
   return `你之前为问题"${originalQuestion}"生成了如下 SQL：
 \`\`\`sql
 ${badSQL}
 \`\`\`
 执行后报错：${errorMsg}
 
-请修正这段 SQL，使其能在 SQLite 中正确执行。
-数据库 Schema：${DB_SCHEMA}
+请修正这段 SQL，使其能在 ${dbType.toUpperCase()} 中正确执行。
+数据库 Schema：
+${dbSchema}
 只输出修正后的 SQL，不要任何解释。`;
 }
 
@@ -242,7 +253,7 @@ async function naturalToSQL(naturalQuery, maxRetries = 2) {
   let currentSQL = '';
 
   // ── 初次调用 ──────────────────────────────────────────────────────────────
-  const systemPrompt = buildSystemPrompt();
+  const systemPrompt = await buildSystemPrompt();
   const raw = await callLLM([
     { role: 'system', content: systemPrompt },
     { role: 'user', content: naturalQuery },
@@ -279,12 +290,10 @@ async function naturalToSQL(naturalQuery, maxRetries = 2) {
     attempt++;
     console.log(`[NL2SQL] 第${attempt}次修复，错误: ${lastError}`);
 
+    const repairPrompt = await buildRepairPrompt(naturalQuery, currentSQL || '（未能生成SQL）', lastError || '语法不合法');
     const repairRaw = await callLLM([
       { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: buildRepairPrompt(naturalQuery, currentSQL || '（未能生成SQL）', lastError || '语法不合法'),
-      },
+      { role: 'user', content: repairPrompt },
     ]);
 
     const repairedSQL = extractSQL(repairRaw);
@@ -325,92 +334,113 @@ async function naturalToSQL(naturalQuery, maxRetries = 2) {
 }
 
 // ─── 试执行 SQL（不抛出，只返回成功/失败）──────────────────────────────────────
-function tryExecuteSQL(sql) {
-  return new Promise((resolve) => {
-    const db = new sqlite3.Database(DB_PATH);
+async function tryExecuteSQL(sql) {
+  try {
     // 加 LIMIT 1 做语义测试，避免全表扫描
     const testSQL = /LIMIT\s+\d+/i.test(sql) ? sql : `${sql} LIMIT 1`;
-    db.all(testSQL, [], (err) => {
-      db.close();
-      if (err) {
-        resolve({ success: false, error: err.message });
-      } else {
-        resolve({ success: true });
-      }
-    });
-  });
+    const result = await connectionManager.query(testSQL);
+    return { success: true, rowCount: result.rowCount };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 }
 
 // ─── 正式执行 SQL ──────────────────────────────────────────────────────────────
-function queryDB(sql) {
-  return new Promise((resolve, reject) => {
-    const db = new sqlite3.Database(DB_PATH);
-    db.all(sql, [], (err, rows) => {
-      db.close();
-      if (err) reject(err);
-      else resolve(rows);
-    });
-  });
+async function queryDB(sql) {
+  const result = await connectionManager.query(sql);
+  return result.rows;
 }
 
 // ─── Schema 摘要（前端展示用）─────────────────────────────────────────────────
-function getSchemaSummary() {
-  return {
-    tables: [
-      {
-        name: 'users',
-        description: '用户表',
-        rowCount: '300',
-        columns: [
-          { name: 'id', type: 'INTEGER', description: '用户ID' },
-          { name: 'name', type: 'TEXT', description: '姓名' },
-          { name: 'email', type: 'TEXT', description: '邮箱' },
-          { name: 'city', type: 'TEXT', description: '城市' },
-          { name: 'age', type: 'INTEGER', description: '年龄' },
-          { name: 'gender', type: 'TEXT', description: '性别' },
-          { name: 'created_at', type: 'DATETIME', description: '创建时间' },
-        ],
-      },
-      {
-        name: 'products',
-        description: '产品表',
-        rowCount: '143',
-        columns: [
-          { name: 'id', type: 'INTEGER', description: '产品ID' },
-          { name: 'name', type: 'TEXT', description: '产品名称' },
-          { name: 'category', type: 'TEXT', description: '品类' },
-          { name: 'price', type: 'REAL', description: '售价(元)' },
-          { name: 'cost', type: 'REAL', description: '成本(元)' },
-          { name: 'stock', type: 'INTEGER', description: '库存' },
-          { name: 'supplier', type: 'TEXT', description: '供应商' },
-        ],
-      },
-      {
-        name: 'orders',
-        description: '订单表',
-        rowCount: '5000',
-        columns: [
-          { name: 'id', type: 'INTEGER', description: '订单ID' },
-          { name: 'user_id', type: 'INTEGER', description: '用户ID' },
-          { name: 'product_id', type: 'INTEGER', description: '产品ID' },
-          { name: 'amount', type: 'REAL', description: '订单金额(元)' },
-          { name: 'quantity', type: 'INTEGER', description: '数量' },
-          { name: 'region', type: 'TEXT', description: '区域' },
-          { name: 'channel', type: 'TEXT', description: '渠道' },
-          { name: 'status', type: 'TEXT', description: '状态' },
-          { name: 'created_at', type: 'DATETIME', description: '创建时间' },
-        ],
-      },
-    ],
-    sampleQuestions: [
-      '各地区销售额排行',
-      '上个月销量最好的产品',
-      '最近30天每天的收入趋势',
-      '各品类销售额占比',
-      '华东区用户的年龄分布',
-      '哪个渠道带来的订单最多',
-    ],
-  };
+// 根据表结构动态生成推荐问题
+function generateSampleQuestions(schema, dsType) {
+  if (!schema?.tables?.length) return ['显示所有数据'];
+
+  const tables = schema.tables;
+  const allColumns = tables.flatMap(t => t.columns?.map(c => c.name.toLowerCase()) || []);
+  const colSet = new Set(allColumns);
+  const tableNames = tables.map(t => t.name);
+
+  const questions = new Set();
+
+  // --- 销售/订单类字段检测 ---
+  const hasSales = colSet.has('sales') || colSet.has('amount') || colSet.has('revenue') || colSet.has('price') || colSet.has('total');
+  const hasProduct = colSet.has('product') || colSet.has('product_name') || colSet.has('item') || colSet.has('sku');
+  const hasRegion = colSet.has('region') || colSet.has('area') || colSet.has('province') || colSet.has('city');
+  const hasDate = colSet.has('date') || colSet.has('order_date') || colSet.has('created_at') || colSet.has('timestamp');
+  const hasCategory = colSet.has('category') || colSet.has('type') || colSet.has('class');
+  const hasChannel = colSet.has('channel') || colSet.has('source');
+  const hasQuantity = colSet.has('quantity') || colSet.has('count') || colSet.has('qty');
+
+  if (hasSales) {
+    if (hasRegion) questions.add('各地区销售额排行');
+    if (hasProduct) questions.add('销量最好的5个产品');
+    if (hasCategory) questions.add('各品类销售额占比');
+    if (hasDate) {
+      questions.add('最近30天每天的收入趋势');
+      questions.add('上个月各产品销售额对比');
+    }
+    if (hasChannel) questions.add('哪个渠道带来的订单最多');
+    if (hasRegion && hasDate) questions.add('华东区近7天销售趋势');
+    questions.add('总销售额是多少');
+    questions.add('销售额最高的记录');
+  }
+
+  if (hasQuantity && hasProduct) {
+    questions.add('各产品销量分布');
+    questions.add('销量最少的产品');
+  }
+
+  // --- 用户/人员类字段检测 ---
+  const hasAge = colSet.has('age') || colSet.has('birth_year');
+  const hasGender = colSet.has('gender') || colSet.has('sex');
+  const hasName = colSet.has('name') || colSet.has('username') || colSet.has('full_name');
+  const hasCity = colSet.has('city');
+
+  if (hasAge) {
+    if (hasRegion) questions.add('各区域用户年龄分布');
+    if (hasCity) questions.add('各城市用户平均年龄');
+    questions.add('年龄最大的是谁');
+    questions.add('年龄分布统计');
+  }
+  if (hasGender) questions.add('性别比例');
+  if (hasName && hasCity) questions.add('每个城市有哪些人');
+
+  // --- 通用字段检测 ---
+  const hasStatus = colSet.has('status') || colSet.has('state');
+  if (hasStatus) questions.add('各状态数量统计');
+
+  // --- 通用兜底问题 ---
+  questions.add('显示所有数据');
+  questions.add(`共有多少条记录`);
+  questions.add(`查看 ${tableNames[0]} 表的所有字段`);
+
+  // 如果检测不到特定领域，用列名生成更通用的问题
+  if (questions.size <= 3 && allColumns.length > 0) {
+    const firstFew = allColumns.slice(0, 3);
+    questions.add(`按 ${firstFew.join('、')} 查看数据`);
+    if (allColumns.length >= 2) {
+      questions.add(`${allColumns[0]} 有哪些不同的值`);
+    }
+  }
+
+  return Array.from(questions).slice(0, 8);
+}
+
+// 动态从当前数据源获取 Schema，失败时返回空
+async function getSchemaSummary() {
+  try {
+    const ds = connectionManager.getActiveDatasource();
+    if (!ds) return { tables: [], sampleQuestions: [] };
+    const schema = await connectionManager.getSchema(ds);
+    return {
+      ...schema,
+      sampleQuestions: generateSampleQuestions(schema, ds.type),
+    };
+  } catch (err) {
+    console.error('[NL2SQL] getSchemaSummary 失败:', err.message);
+    return { tables: [], sampleQuestions: [] };
+  }
 }
 
 // ─── 意图解析（用户问题 → 结构化意图描述）───────────────────────────────────────

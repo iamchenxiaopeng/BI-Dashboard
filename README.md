@@ -203,11 +203,11 @@ ai-bi-dashboard/
 - [x] 智能图表映射
 - [x] SSE 流式进度推送
 - [x] 历史查询记录
-- [ ] 多数据源切换（MySQL / PostgreSQL / CSV）
-- [ ] 自定义 Schema 上传
-- [ ] 图表导出（PNG / Excel）
+- [x] 多数据源切换（MySQL / PostgreSQL / CSV）
+- [x] 自定义 Schema 上传
+- [x] 图表导出（PNG / Excel）
 - [ ] 用户权限与数据隔离
-- [ ] Docker 一键部署
+- [x] Docker 一键部署（详见 [DOCKER_DEPLOYMENT.md](./DOCKER_DEPLOYMENT.md)）
 
 ---
 

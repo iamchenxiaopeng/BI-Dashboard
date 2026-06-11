@@ -1,0 +1,11 @@
+[
+  {
+    "id": "sqlite-default",
+    "name": "SQLite 默认数据库",
+    "type": "sqlite",
+    "active": true,
+    "config": {
+      "path": "./database/bi_dashboard.db"
+    }
+  }
+]

@@ -184,3 +184,62 @@ export function deleteHistoryItem(id: string): void {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
   } catch {}
 }
+
+// ===== 数据源管理 =====
+
+export interface Datasource {
+  id: string;
+  name: string;
+  type: 'sqlite' | 'mysql' | 'postgresql' | 'csv';
+  active: boolean;
+  config: Record<string, any>;
+}
+
+export async function getDatasources(): Promise<Datasource[]> {
+  const res = await axios.get<{ success: boolean; data: Datasource[] }>(`${API_BASE}/datasources`);
+  return res.data.data;
+}
+
+export async function getActiveDatasource(): Promise<Datasource | null> {
+  const res = await axios.get<{ success: boolean; data: Datasource | null }>(`${API_BASE}/datasources/active`);
+  return res.data.success ? res.data.data : null;
+}
+
+export async function switchDatasource(id: string): Promise<void> {
+  await axios.post(`${API_BASE}/datasources/switch`, { id });
+}
+
+export async function addDatasource(ds: Omit<Datasource, 'active'>): Promise<void> {
+  await axios.post(`${API_BASE}/datasources/add`, ds);
+}
+
+export async function removeDatasource(id: string): Promise<void> {
+  await axios.delete(`${API_BASE}/datasources/${id}`);
+}
+
+export async function testConnection(ds: { type: string; config: Record<string, any> }): Promise<{ success: boolean; message: string }> {
+  const res = await axios.post(`${API_BASE}/datasources/test`, ds);
+  return res.data;
+}
+
+export async function uploadFile(file: File): Promise<{ datasource: Datasource; schema: any; tableName: string }> {
+  // 新方案：用 FileReader 读取为 base64，发送 JSON 到 /api/datasources/upload-content
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const base64Content = (reader.result as string).split(',')[1]; // data:application/octet-stream;base64,XXX
+        const res = await axios.post(`${API_BASE}/datasources/upload-content`, {
+          filename: file.name,
+          content: base64Content,
+          type: file.type,
+        });
+        resolve(res.data.data);
+      } catch (err: any) {
+        reject(err);
+      }
+    };
+    reader.onerror = () => reject(new Error('文件读取失败'));
+    reader.readAsDataURL(file);
+  });
+}

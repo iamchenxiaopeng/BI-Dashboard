@@ -66,6 +66,12 @@ app.get('/api/health', (req, res) => {
  */
 app.use('/api/query', require('./routes/query'));
 
+/**
+ * 数据源管理接口
+ * 支持添加/删除/切换/测试多数据源（SQLite/MySQL/PostgreSQL/CSV）
+ */
+app.use('/api/datasources', require('./routes/datasource'));
+
 // ============================================
 // 前端路由 fallback
 // 生产模式下所有未知路径返回 index.html（支持 SPA 路由）
@@ -75,12 +81,40 @@ app.get('*', (req, res) => {
 });
 
 // ============================================
-// 启动服务器
+// 全局错误处理中间件
 // ============================================
-app.listen(PORT, () => {
+app.use((err, req, res, next) => {
+  console.error('[SERVER ERROR]', err.stack || err.message);
+  res.status(500).json({ success: false, error: err.message || '服务器内部错误' });
+});
+
+// 防止未捕获的 Promise 异常导致进程崩溃
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[UNHANDLED REJECTION]', reason?.stack || reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]', err.stack);
+});
+
+// ============================================
+// 启动服务器（带端口冲突处理）
+// ============================================
+const server = app.listen(PORT, () => {
   console.log(`🚀 AI BI Dashboard Backend running on http://localhost:${PORT}`);
   console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
   console.log(`🤖 Query API: POST http://localhost:${PORT}/api/query`);
+});
+
+// 处理 EADDRINUSE 等启动错误，避免 uncaughtException 导致静默崩溃
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`⚠️ 端口 ${PORT} 已被占用，请先释放端口后再启动。`);
+    console.error(`   可执行: npx kill-port ${PORT}`);
+  } else {
+    console.error('[SERVER START ERROR]', err.stack || err.message);
+  }
+  process.exit(1);
 });
 
 // 导出 app 实例（用于单元测试）
