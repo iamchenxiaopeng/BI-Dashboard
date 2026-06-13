@@ -143,6 +143,26 @@ function removeDatasource(id) {
 }
 
 // ============================================
+// 更新数据源配置（用于缓存 LLM 生成的推荐问题等）
+// ============================================
+function updateDatasource(id, updates) {
+  const config = loadConfig();
+  const idx = config.findIndex(d => d.id === id);
+  if (idx === -1) {
+    console.warn(`[CONFIG] 更新数据源失败：ID ${id} 不存在`);
+    return null;
+  }
+  // 合并更新
+  config[idx] = { ...config[idx], ...updates };
+  saveConfig(config);
+  // 如果更新的是当前活跃数据源，同步更新缓存
+  if (config[idx].active) {
+    activeSource = config[idx];
+  }
+  return config[idx];
+}
+
+// ============================================
 // 测试数据源连接
 // ============================================
 async function testConnection(ds) {
@@ -544,6 +564,7 @@ module.exports = {
   setActiveDatasource,
   addDatasource,
   removeDatasource,
+  updateDatasource,
   testConnection,
   query,
   getSchema,

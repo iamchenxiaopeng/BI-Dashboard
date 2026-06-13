@@ -3,9 +3,34 @@
     "id": "sqlite-default",
     "name": "SQLite 默认数据库",
     "type": "sqlite",
-    "active": true,
+    "active": false,
     "config": {
       "path": "./database/bi_dashboard.db"
+    },
+    "sampleQuestions": [
+      "总共有多少用户？",
+      "哪个城市的销量最高？",
+      "最近一个月的订单数量如何变化？",
+      "男性用户和女性用户谁花的钱更多？",
+      "用户张三的所有订单记录是什么？",
+      "所有产品的平均价格是多少？",
+      "哪个产品类别的总销售额最大？",
+      "过去一年中，哪个季度的销售最好？"
+    ],
+    "questionsSource": "llm",
+    "questionsGeneratedAt": "2026-06-12T16:50:40.784Z"
+  },
+  {
+    "id": "mysql-1781283363293",
+    "name": "博客数据库",
+    "type": "mysql",
+    "active": true,
+    "config": {
+      "host": "localhost",
+      "port": 3306,
+      "user": "root",
+      "password": "cyberblog123",
+      "database": "cyberblog"
     }
   }
 ]

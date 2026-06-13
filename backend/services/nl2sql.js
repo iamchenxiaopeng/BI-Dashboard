@@ -352,8 +352,61 @@ async function queryDB(sql) {
 }
 
 // ─── Schema 摘要（前端展示用）─────────────────────────────────────────────────
-// 根据表结构动态生成推荐问题
-function generateSampleQuestions(schema, dsType) {
+// ============================================
+// 调用 LLM 根据表结构生成推荐问题（真正灵活）
+// ============================================
+async function generateQuestionsWithLLM(schema) {
+  try {
+    const tables = schema.tables || [];
+    if (!tables.length) return null;
+
+    // 构造表结构描述（简洁版，减少 token 消耗）
+    const schemaDesc = tables.map(t => {
+      const cols = (t.columns || []).map(c => `${c.name}(${c.type})`).join(', ');
+      return `表「${t.name}」: ${cols}`;
+    }).join('\n');
+
+    const messages = [
+      {
+        role: 'system',
+        content: `你是一个数据分析助手。根据给出的数据库表结构，生成8个用户可能想问的自然语言问题。
+要求：
+1. 问题要贴合表结构的业务含义，用中文
+2. 问题类型要多样：统计、排名、趋势、对比、明细等
+3. 避免过于技术化的表述，要像普通用户会问的问题
+4. 只返回 JSON 数组，格式：["问题1", "问题2", ...]
+5. 不要有任何解释或多余文字，只返回纯 JSON`
+      },
+      {
+        role: 'user',
+        content: `数据库表结构：\n${schemaDesc}\n\n请生成8个推荐问题：`
+      }
+    ];
+
+    const raw = await callLLM(messages);
+    
+    // 提取 JSON 数组
+    const jsonMatch = raw.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      console.warn('[LLMQuestions] 未找到JSON数组，原始返回:', raw.slice(0, 200));
+      return null;
+    }
+    
+    const questions = JSON.parse(jsonMatch[0]);
+    if (!Array.isArray(questions) || questions.length === 0) {
+      return null;
+    }
+    
+    console.log('[LLMQuestions] LLM生成推荐问题成功:', questions.slice(0, 3));
+    return questions.slice(0, 8);
+  } catch (err) {
+    console.warn('[LLMQuestions] LLM生成推荐问题失败，将使用规则方案:', err.message);
+    return null;
+  }
+}
+
+// 根据表结构动态生成推荐问题（规则方案，LLM失败时的兜底）
+function generateSampleQuestionsRule(schema, dsType) {
   if (!schema?.tables?.length) return ['显示所有数据'];
 
   const tables = schema.tables;
@@ -432,10 +485,44 @@ async function getSchemaSummary() {
   try {
     const ds = connectionManager.getActiveDatasource();
     if (!ds) return { tables: [], sampleQuestions: [] };
+    
     const schema = await connectionManager.getSchema(ds);
+    
+    // 先检查是否有缓存的 LLM 推荐问题
+    if (ds.sampleQuestions && ds.questionsSource === 'llm') {
+      console.log('[LLMQuestions] 使用缓存的 LLM 推荐问题');
+      return {
+        ...schema,
+        sampleQuestions: ds.sampleQuestions,
+        questionsSource: 'llm',
+      };
+    }
+    
+    // 没有缓存，先返回规则方案（快速），然后后台用 LLM 生成更好的
+    const ruleQuestions = generateSampleQuestionsRule(schema, ds.type);
+    
+    // 后台异步调用 LLM 生成推荐问题（不阻塞返回）
+    setTimeout(async () => {
+      try {
+        const llmQuestions = await generateQuestionsWithLLM(schema);
+        if (llmQuestions && llmQuestions.length > 0) {
+          // 缓存到数据源配置中
+          connectionManager.updateDatasource(ds.id, {
+            sampleQuestions: llmQuestions,
+            questionsSource: 'llm',
+            questionsGeneratedAt: new Date().toISOString(),
+          });
+          console.log('[LLMQuestions] 已缓存 LLM 推荐问题到数据源', ds.id);
+        }
+      } catch (err) {
+        console.warn('[LLMQuestions] 后台 LLM 生成失败:', err.message);
+      }
+    }, 100);
+    
     return {
       ...schema,
-      sampleQuestions: generateSampleQuestions(schema, ds.type),
+      sampleQuestions: ruleQuestions,
+      questionsSource: 'rule',
     };
   } catch (err) {
     console.error('[NL2SQL] getSchemaSummary 失败:', err.message);

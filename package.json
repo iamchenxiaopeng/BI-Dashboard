@@ -1,0 +1,14 @@
+{
+  "name": "ai-bi-dashboard",
+  "version": "1.0.0",
+  "description": "AI BI Dashboard - Natural Language to SQL Query System",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.0"
+  }
+}
